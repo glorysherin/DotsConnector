@@ -121,7 +121,7 @@ export default function GameScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.title}>Dots Connector</Text>
@@ -260,7 +260,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.BACKGROUND,
   },
   header: {
-    padding: 20,
+    paddingTop: 10,
+    paddingBottom: 15,
+    paddingHorizontal: 20,
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
