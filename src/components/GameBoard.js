@@ -1,57 +1,58 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { View, StyleSheet, Dimensions, PanResponder } from 'react-native';
+import { View, StyleSheet, Dimensions, PanResponder, Animated } from 'react-native';
+import Svg, { Path, Defs, Filter, FeGaussianBlur, G } from 'react-native-svg';
 import Dot from './Dot';
 
 /**
  * GameBoard Component
- * 
- * WHAT: Renders the grid, places dots, and (in Level 2) handles touch interaction
- * 
- * WHY Dimensions API:
- * - Gets screen size to make grid responsive
- * - Works on all device sizes (phone, tablet)
  *
- * WHY PanResponder:
- * - Built-in React Native gesture system (no extra library)
- * - Lets us respond to finger down / move / up events
- * - Perfect for “drag to draw a path” interactions
- * 
- * React Native Concepts:
- * - map(): Renders lists of components (like for loops)
- * - Flexbox: Layout system (flexDirection: 'row' = horizontal)
- * - Absolute positioning: Places dots exactly where needed
- * - Nested components: GameBoard contains multiple Dots
- * - useState: Tracks current path being drawn
- * - useRef: Stores values for use inside PanResponder callbacks
- * - useEffect: Keeps refs in sync with state
+ * Features:
+ * - Visual rounded paths between cells using SVG
+ * - Glow effect on active path
+ * - Animated path extension
  */
 export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathClear }) {
-  // Calculate cell size based on screen width
-  // WHY: Makes grid fit on any screen size
   const screenWidth = Dimensions.get('window').width;
-  const padding = 20; // Space around grid
+  const padding = 20;
   const cellSize = (screenWidth - padding * 2) / gridSize;
+  const pathWidth = Math.min(cellSize * 0.4, 24); // Width of the path line
 
-  /**
-   * LEVEL 2: State for the path the player is currently drawing
-   *
-   * currentPath: array of cells: [{ row, col }, { row, col }, ...]
-   * activeDot:   which dot we started from (null when not dragging)
-   */
   const [currentPath, setCurrentPath] = useState([]);
   const [activeDot, setActiveDot] = useState(null);
 
-  // Refs to hold the latest values for use inside PanResponder callbacks
+  // Animation value for path glow
+  const glowAnim = useRef(new Animated.Value(0)).current;
+
+  // Refs for PanResponder
   const currentPathRef = useRef([]);
   const activeDotRef = useRef(null);
   const dotsRef = useRef(dots);
   const cellSizeRef = useRef(cellSize);
   const gridSizeRef = useRef(gridSize);
-
-  // Ref to store the grid container's position on screen
   const gridLayoutRef = useRef({ x: 0, y: 0 });
 
-  // Update refs immediately when values change
+  // Animate glow when actively drawing
+  useEffect(() => {
+    if (activeDot) {
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(glowAnim, {
+            toValue: 1,
+            duration: 800,
+            useNativeDriver: false,
+          }),
+          Animated.timing(glowAnim, {
+            toValue: 0,
+            duration: 800,
+            useNativeDriver: false,
+          }),
+        ])
+      ).start();
+    } else {
+      glowAnim.setValue(0);
+    }
+  }, [activeDot, glowAnim]);
+
   useEffect(() => {
     currentPathRef.current = currentPath;
   }, [currentPath]);
@@ -60,17 +61,14 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
     activeDotRef.current = activeDot;
   }, [activeDot]);
 
-  // Update dots ref immediately
   dotsRef.current = dots;
   cellSizeRef.current = cellSize;
   gridSizeRef.current = gridSize;
 
-  // Helper: find a dot at a given cell
   const getDotAtPosition = (row, col) => {
     return dots.find((dot) => dot.row === row && dot.col === col);
   };
 
-  // Helper: are two cells neighbours? (up/down/left/right only)
   const isAdjacent = (cell1, cell2) => {
     if (!cell1 || !cell2) return false;
     const rowDiff = Math.abs(cell1.row - cell2.row);
@@ -81,92 +79,65 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
     );
   };
 
-  /**
-   * Get which path occupies a cell (if any)
-   *
-   * @param {number} row - Row index
-   * @param {number} col - Column index
-   * @param {string} currentPairId - The pairId of the path we're currently drawing
-   * @returns {string|null} - The pairId of the occupying path, or null if free
-   */
   const getOccupyingPath = (row, col, currentPairId) => {
-    // Check all completed paths (except the one we're currently drawing)
     for (const [pairId, pathCells] of Object.entries(paths)) {
-      // Skip our own path
       if (pairId === currentPairId) continue;
-
-      // Check if this cell is in another path
       const isInPath = pathCells.some(
         (cell) => cell.row === row && cell.col === col
       );
-      if (isInPath) return pairId; // Return which path occupies this cell
+      if (isInPath) return pairId;
     }
-    return null; // Cell is free
-  };
-
-  /**
-   * Helper: Find which dot was touched based on touch coordinates
-   * Uses refs to ensure we always have latest values
-   */
-  const getDotAtTouchPosition = (locationX, locationY) => {
-    const currentCellSize = cellSizeRef.current;
-    const currentGridSize = gridSizeRef.current;
-    const currentDots = dotsRef.current;
-    
-    // First, try cell-based detection (simpler and more reliable)
-    const col = Math.floor(locationX / currentCellSize);
-    const row = Math.floor(locationY / currentCellSize);
-    
-    // Bounds check
-    if (row >= 0 && row < currentGridSize && col >= 0 && col < currentGridSize) {
-      const dot = currentDots.find((d) => d.row === row && d.col === col);
-      if (dot) {
-        return dot;
-      }
-    }
-    
-    // Fallback: check if touch is near any dot center (for edge cases)
-    const dotSize = Math.min(currentCellSize * 0.6, 40);
-    const touchTolerance = dotSize / 2 + 10; // Allow some tolerance
-    
-    for (const dot of currentDots) {
-      const dotCenterX = dot.col * currentCellSize + currentCellSize / 2;
-      const dotCenterY = dot.row * currentCellSize + currentCellSize / 2;
-      
-      const distanceX = Math.abs(locationX - dotCenterX);
-      const distanceY = Math.abs(locationY - dotCenterY);
-      
-      if (distanceX <= touchTolerance && distanceY <= touchTolerance) {
-        return dot;
-      }
-    }
-    
     return null;
   };
 
   /**
-   * PanResponder: handles the finger interaction
-   *
-   * - onStartShouldSetPanResponder: decide if we care about this touch
-   * - onMoveShouldSetPanResponder: decide if we want to track movement
-   * - onPanResponderMove: finger is moving → extend the path
-   * - onPanResponderRelease: finger lifted → finish / cancel path
-   * 
-   * WHY useMemo: Recreate PanResponder when dots, cellSize, or gridSize change
-   * This ensures it always has the latest values
+   * Generate SVG path string for a series of cells
+   * Creates smooth rounded paths through cell centers
    */
+  const generatePathString = (pathCells) => {
+    if (!pathCells || pathCells.length < 2) return '';
+
+    const points = pathCells.map((cell) => ({
+      x: cell.col * cellSize + cellSize / 2,
+      y: cell.row * cellSize + cellSize / 2,
+    }));
+
+    let d = `M ${points[0].x} ${points[0].y}`;
+
+    for (let i = 1; i < points.length; i++) {
+      const prev = points[i - 1];
+      const curr = points[i];
+
+      if (i === 1) {
+        // First segment - straight line to midpoint, then curve
+        const midX = (prev.x + curr.x) / 2;
+        const midY = (prev.y + curr.y) / 2;
+        d += ` L ${midX} ${midY}`;
+      }
+
+      if (i < points.length - 1) {
+        // Middle segments - use quadratic curves for smooth corners
+        const next = points[i + 1];
+        const midX = (curr.x + next.x) / 2;
+        const midY = (curr.y + next.y) / 2;
+        d += ` Q ${curr.x} ${curr.y} ${midX} ${midY}`;
+      } else {
+        // Last segment - straight line to end
+        d += ` L ${curr.x} ${curr.y}`;
+      }
+    }
+
+    return d;
+  };
+
   const panResponder = useMemo(
     () => PanResponder.create({
-      // Only start responding if the user taps on a dot
-      onStartShouldSetPanResponder: (evt, gestureState) => {
-        // Use pageX/pageY (absolute screen coordinates) and subtract grid position
-        // This fixes the bug where locationX/Y are relative to the touched child view
+      onStartShouldSetPanResponder: (evt) => {
         const { pageX, pageY } = evt.nativeEvent;
         const gridLayout = gridLayoutRef.current;
         const locationX = pageX - gridLayout.x;
         const locationY = pageY - gridLayout.y;
 
-        // Bounds check for grid
         if (
           locationX < 0 ||
           locationX >= cellSize * gridSize ||
@@ -176,20 +147,16 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
           return false;
         }
 
-        // Calculate which cell was touched
         const col = Math.floor(locationX / cellSize);
         const row = Math.floor(locationY / cellSize);
-        
-        // Bounds check
+
         if (row < 0 || row >= gridSize || col < 0 || col >= gridSize) {
           return false;
         }
 
-        // Find dot at this cell position - dots is from closure (useMemo dependency)
         const dot = dots.find((d) => d.row === row && d.col === col);
-        
+
         if (dot) {
-          // Start a new path from this dot
           setActiveDot(dot);
           setCurrentPath([{ row: dot.row, col: dot.col }]);
           return true;
@@ -198,19 +165,16 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
         return false;
       },
 
-      // Only move if we already started on a dot
       onMoveShouldSetPanResponder: () => {
         return activeDotRef.current !== null;
       },
 
-      // Finger is moving across the grid
-      onPanResponderMove: (evt, gestureState) => {
+      onPanResponderMove: (evt) => {
         const activeDotValue = activeDotRef.current;
         const currentPathValue = currentPathRef.current;
 
         if (!activeDotValue || currentPathValue.length === 0) return;
 
-        // Use pageX/pageY and subtract grid position (same fix as onStartShouldSetPanResponder)
         const { pageX, pageY } = evt.nativeEvent;
         const gridLayout = gridLayoutRef.current;
         const locationX = pageX - gridLayout.x;
@@ -219,59 +183,43 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
         const col = Math.floor(locationX / cellSize);
         const row = Math.floor(locationY / cellSize);
 
-        if (
-          row < 0 ||
-          row >= gridSize ||
-          col < 0 ||
-          col >= gridSize
-        ) {
+        if (row < 0 || row >= gridSize || col < 0 || col >= gridSize) {
           return;
         }
 
         const newCell = { row, col };
-        const lastCell =
-          currentPathValue[currentPathValue.length - 1];
+        const lastCell = currentPathValue[currentPathValue.length - 1];
 
-        // Only add if it's adjacent
         if (!isAdjacent(lastCell, newCell)) return;
 
-        // Allow simple backtracking: if you go back one step, remove last cell
         if (currentPathValue.length > 1) {
-          const prevCell =
-            currentPathValue[currentPathValue.length - 2];
+          const prevCell = currentPathValue[currentPathValue.length - 2];
           if (prevCell.row === row && prevCell.col === col) {
             setCurrentPath((prev) => prev.slice(0, -1));
             return;
           }
         }
 
-        // Avoid loops (same cell twice in the same path)
         const alreadyInPath = currentPathValue.some(
           (cell) => cell.row === row && cell.col === col
         );
         if (alreadyInPath) return;
 
-        // Check if this cell contains a dot that blocks us
         const dotAtCell = getDotAtPosition(row, col);
         if (dotAtCell) {
-          // Only allow if this is the matching end dot (same color, different dot)
           const isMatchingEndDot = dotAtCell.pairId === activeDotValue.pairId && dotAtCell.id !== activeDotValue.id;
           if (!isMatchingEndDot) {
-            return; // Can't pass through other dots
+            return;
           }
         }
 
-        // Check if this cell is occupied by another path
         const occupyingPairId = getOccupyingPath(row, col, activeDotValue.pairId);
         if (occupyingPairId && onPathClear) {
-          // Break the other path so we can draw through
           onPathClear(occupyingPairId);
         }
 
-        // Add the new cell to the path
         setCurrentPath((prev) => [...prev, newCell]);
 
-        // If we reached the matching dot, consider the path "completed"
         const endDot = getDotAtPosition(row, col);
         if (
           endDot &&
@@ -279,8 +227,6 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
           endDot.id !== activeDotValue.id
         ) {
           const completedPath = [...currentPathValue, newCell];
-          // Update refs synchronously to prevent duplicate completions
-          // (useEffect updates are async and onPanResponderMove can fire multiple times)
           currentPathRef.current = [];
           activeDotRef.current = null;
           if (onPathUpdate) {
@@ -288,11 +234,9 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
           }
           setCurrentPath([]);
           setActiveDot(null);
-          // Win condition is now checked via useEffect in GameScreen
         }
       },
 
-      // Finger lifted → cancel unfinished path
       onPanResponderRelease: () => {
         if (activeDotRef.current) {
           setCurrentPath([]);
@@ -300,35 +244,29 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
         }
       },
     }),
-    [dots, cellSize, gridSize, paths, onPathUpdate, onPathClear] // Recreate when these change
+    [dots, cellSize, gridSize, paths, onPathUpdate, onPathClear]
   );
 
-  /**
-   * Combine completed paths (from parent) with the temporary path
-   * we are currently drawing, so we can color cells.
-   */
+  // Combine completed paths with current drawing path
   const allPaths = { ...paths };
   if (activeDot && currentPath.length > 0) {
     allPaths[activeDot.pairId] = currentPath;
   }
 
-  // Get the color for a cell if it belongs to any path
-  const getCellColor = (row, col) => {
-    for (const [pairId, pathCells] of Object.entries(allPaths)) {
-      const isInPath = pathCells.some(
-        (cell) => cell.row === row && cell.col === col
-      );
-      if (isInPath) {
-        const dot = dots.find((d) => d.pairId === pairId);
-        return dot ? dot.color : null;
-      }
-    }
-    return null;
+  // Get color for a path
+  const getPathColor = (pairId) => {
+    const dot = dots.find((d) => d.pairId === pairId);
+    return dot ? dot.color : '#999';
   };
+
+  // Interpolate glow opacity
+  const glowOpacity = glowAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.3, 0.7],
+  });
 
   return (
     <View style={styles.container}>
-      {/* Grid Container with PanResponder handling touches */}
       <View
         style={[
           styles.gridContainer,
@@ -336,50 +274,103 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
         ]}
         {...(panResponder?.panHandlers || {})}
         onLayout={(event) => {
-          // Capture the grid's position on screen for accurate touch calculations
           event.target.measure((x, y, width, height, pageX, pageY) => {
             gridLayoutRef.current = { x: pageX, y: pageY };
           });
         }}
       >
-        {/* Render grid rows */}
+        {/* Render grid cells */}
         {Array.from({ length: gridSize }).map((_, row) => (
           <View key={row} style={styles.row}>
-            {/* Render grid cells in each row */}
-            {Array.from({ length: gridSize }).map((_, col) => {
-              const cellColor = getCellColor(row, col);
-              return (
-                <View
-                  key={`${row}-${col}`}
-                  style={[
-                    styles.cell,
-                    {
-                      width: cellSize,
-                      height: cellSize,
-                      // Add borders to create grid lines
-                      borderRightWidth: col < gridSize - 1 ? 1 : 0,
-                      borderBottomWidth: row < gridSize - 1 ? 1 : 0,
-                      // Lightly fill the cell if it's part of a path
-                      backgroundColor: cellColor
-                        ? cellColor + '40' // 40 = ~25% opacity
-                        : '#FFFFFF',
-                    },
-                  ]}
-                />
-              );
-            })}
+            {Array.from({ length: gridSize }).map((_, col) => (
+              <View
+                key={`${row}-${col}`}
+                style={[
+                  styles.cell,
+                  {
+                    width: cellSize,
+                    height: cellSize,
+                    borderRightWidth: col < gridSize - 1 ? 1 : 0,
+                    borderBottomWidth: row < gridSize - 1 ? 1 : 0,
+                  },
+                ]}
+              />
+            ))}
           </View>
         ))}
 
-        {/* Render dots on top of grid */}
-        {/* WHY Absolute positioning: Dots need to sit on top of cells, not push them */}
+        {/* SVG layer for paths */}
+        <Svg
+          style={StyleSheet.absoluteFill}
+          width={cellSize * gridSize}
+          height={cellSize * gridSize}
+        >
+          {/* Render completed paths */}
+          {Object.entries(paths).map(([pairId, pathCells]) => {
+            const pathString = generatePathString(pathCells);
+            const color = getPathColor(pairId);
+            if (!pathString) return null;
+
+            return (
+              <G key={pairId}>
+                {/* Background glow for completed paths */}
+                <Path
+                  d={pathString}
+                  stroke={color}
+                  strokeWidth={pathWidth + 8}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  fill="none"
+                  opacity={0.2}
+                />
+                {/* Main path */}
+                <Path
+                  d={pathString}
+                  stroke={color}
+                  strokeWidth={pathWidth}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  fill="none"
+                  opacity={0.8}
+                />
+              </G>
+            );
+          })}
+
+          {/* Render active path with animated glow */}
+          {activeDot && currentPath.length > 1 && (
+            <G>
+              {/* Animated glow layer */}
+              <Path
+                d={generatePathString(currentPath)}
+                stroke={activeDot.color}
+                strokeWidth={pathWidth + 14}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                fill="none"
+                opacity={0.3}
+              />
+              {/* Main active path */}
+              <Path
+                d={generatePathString(currentPath)}
+                stroke={activeDot.color}
+                strokeWidth={pathWidth}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                fill="none"
+                opacity={0.9}
+              />
+            </G>
+          )}
+        </Svg>
+
+        {/* Render dots on top */}
         {dots.map((dot) => {
           const dotSize = Math.min(cellSize * 0.6, 40);
-          // Center dot within the cell
-          // left = cell start + (cell width - dot width) / 2
           const leftOffset = dot.col * cellSize + (cellSize - dotSize) / 2;
           const topOffset = dot.row * cellSize + (cellSize - dotSize) / 2;
-          
+          const isActive = activeDot?.id === dot.id;
+
           return (
             <View
               key={dot.id}
@@ -394,6 +385,23 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
               ]}
               pointerEvents="none"
             >
+              {/* Glow effect for active dot */}
+              {isActive && (
+                <Animated.View
+                  style={[
+                    styles.dotGlow,
+                    {
+                      width: dotSize + 16,
+                      height: dotSize + 16,
+                      borderRadius: (dotSize + 16) / 2,
+                      backgroundColor: dot.color,
+                      opacity: glowOpacity,
+                      left: -8,
+                      top: -8,
+                    },
+                  ]}
+                />
+              )}
               <Dot color={dot.color} size={dotSize} />
             </View>
           );
@@ -403,12 +411,6 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
   );
 }
 
-/**
- * WHY Flexbox:
- * - flexDirection: 'row' = children arranged horizontally
- * - alignItems: 'center' = centers content vertically
- * - justifyContent: 'center' = centers content horizontally
- */
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -417,23 +419,24 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   gridContainer: {
-    position: 'relative', // Needed for absolute positioning of dots
+    position: 'relative',
     backgroundColor: '#FFFFFF',
     borderRadius: 8,
-    overflow: 'hidden', // Hides dots outside grid
+    overflow: 'hidden',
   },
   row: {
-    flexDirection: 'row', // Cells in a row
+    flexDirection: 'row',
   },
   cell: {
     backgroundColor: '#FFFFFF',
     borderColor: '#E0E0E0',
   },
   dotContainer: {
-    position: 'absolute', // Position dots exactly where needed
+    position: 'absolute',
     alignItems: 'center',
     justifyContent: 'center',
-    // left and top are set dynamically based on dot position
+  },
+  dotGlow: {
+    position: 'absolute',
   },
 });
-

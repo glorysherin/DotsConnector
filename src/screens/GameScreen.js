@@ -7,72 +7,22 @@ import { COLORS } from '../constants/colors';
 
 /**
  * GameScreen Component
- * 
- * WHAT: Main screen that manages the game state and displays the board
- * 
- * WHY useState Hook:
- * - Stores the current level number
- * - When level changes, React automatically re-renders
- * - Simple state management (no Redux needed for this game)
- * 
- * WHY SafeAreaView:
- * - Prevents content from going under iOS notch/status bar
- * - Works on Android too (no harm)
- * 
- * React Native Concepts:
- * - useState: Hook for managing component state
- * - Component composition: GameScreen contains GameBoard
- * - Conditional rendering: Shows level info
+ *
+ * Features:
+ * - Level progression with lock system
+ * - Score tracking (moves and time)
+ * - Win modal with next level option
  */
 export default function GameScreen() {
-  /**
-   * LEVEL 4: Level progression
-   * 
-   * WHY useState: Stores current level (starts at 1)
-   * Now we can change levels when player completes one
-   * 
-   * [currentLevel, setCurrentLevel] = useState(1)
-   *   currentLevel: current value
-   *   setCurrentLevel: function to update value
-   */
   const [currentLevel, setCurrentLevel] = useState(1);
-
-  /**
-   * LEVEL 2: paths state
-   *
-   * paths is an object where each key is a pairId (e.g. "red", "blue")
-   * and the value is an array of cells that form the path:
-   * {
-   *   red:  [{ row, col }, { row, col }, ...],
-   *   blue: [{ row, col }, { row, col }, ...],
-   * }
-   *
-   * WHY keep this in GameScreen instead of GameBoard?
-   * - GameScreen is the "owner" of game state
-   * - GameBoard just displays whatever state it receives
-   * - This makes it easier to add win-checking later
-   */
   const [paths, setPaths] = useState({});
-  
-  /**
-   * LEVEL 3: Win state
-   * 
-   * WHY useState: Tracks whether the level is completed
-   * When true, shows win message modal
-   */
   const [isLevelComplete, setIsLevelComplete] = useState(false);
-  
-  /**
-   * LEVEL 5: Score tracking
-   * 
-   * WHY useState: Track player performance
-   * - moves: Number of paths completed (lower is better)
-   * - startTime: When level started (for timing)
-   */
   const [moves, setMoves] = useState(0);
   const [startTime, setStartTime] = useState(Date.now());
-  
-  // Get level data
+
+  // Track which levels are unlocked (level 1 is always unlocked)
+  const [unlockedLevels, setUnlockedLevels] = useState([1]);
+
   const level = getLevel(currentLevel);
 
   // Callback from GameBoard when a path is completed
@@ -81,12 +31,10 @@ export default function GameScreen() {
       ...prev,
       [pairId]: pathCells,
     }));
-
-    // LEVEL 5: Increment move counter when path is completed
     setMoves((prev) => prev + 1);
   };
 
-  // Callback from GameBoard when a path needs to be cleared (broken by another path)
+  // Callback from GameBoard when a path needs to be cleared
   const handlePathClear = (pairId) => {
     setPaths((prev) => {
       const newPaths = { ...prev };
@@ -95,101 +43,68 @@ export default function GameScreen() {
     });
   };
 
-  /**
-   * LEVEL 3: Reset level
-   * 
-   * WHY: Allows player to restart the level
-   * Clears all paths and win state
-   */
   const resetLevel = () => {
     setPaths({});
     setIsLevelComplete(false);
-    // LEVEL 5: Reset score tracking
     setMoves(0);
     setStartTime(Date.now());
   };
 
-  /**
-   * LEVEL 4: Move to next level
-   * 
-   * WHY: Allows progression through levels
-   * Resets paths and win state, increments level number
-   * 
-   * React Native Concept: State updates trigger re-renders
-   */
   const goToNextLevel = () => {
     const totalLevels = getTotalLevels();
     if (currentLevel < totalLevels) {
       setCurrentLevel(currentLevel + 1);
       setPaths({});
       setIsLevelComplete(false);
-      // LEVEL 5: Reset score for new level
       setMoves(0);
       setStartTime(Date.now());
     }
   };
 
-  /**
-   * LEVEL 4: Change level manually
-   * 
-   * WHY: Allows player to select any unlocked level
-   * For now, all levels are unlocked (can add locking later)
-   */
+  // Only allow changing to unlocked levels
   const changeLevel = (levelNumber) => {
     const totalLevels = getTotalLevels();
-    if (levelNumber >= 1 && levelNumber <= totalLevels) {
+    if (levelNumber >= 1 && levelNumber <= totalLevels && unlockedLevels.includes(levelNumber)) {
       setCurrentLevel(levelNumber);
       setPaths({});
       setIsLevelComplete(false);
-      // LEVEL 5: Reset score for new level
       setMoves(0);
       setStartTime(Date.now());
     }
   };
 
-  /**
-   * LEVEL 4: Reset paths when level changes
-   *
-   * WHY useEffect: Runs side effect when currentLevel changes
-   * Automatically clears paths when switching levels
-   *
-   * React Native Concept: useEffect with dependency array
-   */
+  // Check if a level is unlocked
+  const isLevelUnlocked = (levelNumber) => {
+    return unlockedLevels.includes(levelNumber);
+  };
+
   useEffect(() => {
     setPaths({});
     setIsLevelComplete(false);
-    // LEVEL 5: Reset score when level changes
     setMoves(0);
     setStartTime(Date.now());
   }, [currentLevel]);
 
-  /**
-   * LEVEL 3: Auto-check win condition when paths change
-   *
-   * WIN CONDITION: All matching dot pairs are connected
-   * (No need to fill every cell - just connect the dots!)
-   */
+  // Check win condition and unlock next level
   useEffect(() => {
     if (!level || Object.keys(paths).length === 0) return;
 
-    // Check that all dot pairs have completed paths
     const uniquePairIds = [...new Set(level.dots.map((d) => d.pairId))];
     const allPairsConnected = uniquePairIds.every(
       (pairId) => paths[pairId] && paths[pairId].length > 0
     );
 
-    // Win condition: All pairs connected
     if (allPairsConnected) {
       setIsLevelComplete(true);
+
+      // Unlock the next level
+      const nextLevel = currentLevel + 1;
+      if (nextLevel <= getTotalLevels() && !unlockedLevels.includes(nextLevel)) {
+        setUnlockedLevels((prev) => [...prev, nextLevel]);
+      }
     }
-  }, [paths, level]);
-  
-  /**
-   * LEVEL 5: Calculate time elapsed
-   * 
-   * WHY: Show player how long they've been playing
-   * Returns formatted time string
-   */
+  }, [paths, level, currentLevel, unlockedLevels]);
+
   const getTimeElapsed = () => {
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
     const minutes = Math.floor(elapsed / 60);
@@ -197,7 +112,6 @@ export default function GameScreen() {
     return `${minutes}:${seconds.toString().padStart(2, '0')}`;
   };
 
-  // If level doesn't exist, show error
   if (!level) {
     return (
       <SafeAreaView style={styles.container}>
@@ -214,8 +128,8 @@ export default function GameScreen() {
         <View style={styles.levelInfo}>
           <Text style={styles.levelText}>Level {currentLevel} of {getTotalLevels()}</Text>
         </View>
-        
-        {/* LEVEL 5: Score Display */}
+
+        {/* Score Display */}
         <View style={styles.scoreContainer}>
           <View style={styles.scoreItem}>
             <Text style={styles.scoreLabel}>Moves:</Text>
@@ -226,28 +140,39 @@ export default function GameScreen() {
             <Text style={styles.scoreValue}>{getTimeElapsed()}</Text>
           </View>
         </View>
-        
-        {/* LEVEL 4: Level Selector */}
+
+        {/* Level Selector with Lock System */}
         <View style={styles.levelSelector}>
-          {Array.from({ length: getTotalLevels() }, (_, i) => i + 1).map((levelNum) => (
-            <TouchableOpacity
-              key={levelNum}
-              style={[
-                styles.levelButton,
-                currentLevel === levelNum && styles.levelButtonActive,
-              ]}
-              onPress={() => changeLevel(levelNum)}
-            >
-              <Text
+          {Array.from({ length: getTotalLevels() }, (_, i) => i + 1).map((levelNum) => {
+            const unlocked = isLevelUnlocked(levelNum);
+            const isActive = currentLevel === levelNum;
+
+            return (
+              <TouchableOpacity
+                key={levelNum}
                 style={[
-                  styles.levelButtonText,
-                  currentLevel === levelNum && styles.levelButtonTextActive,
+                  styles.levelButton,
+                  isActive && styles.levelButtonActive,
+                  !unlocked && styles.levelButtonLocked,
                 ]}
+                onPress={() => unlocked && changeLevel(levelNum)}
+                activeOpacity={unlocked ? 0.7 : 1}
               >
-                {levelNum}
-              </Text>
-            </TouchableOpacity>
-          ))}
+                {unlocked ? (
+                  <Text
+                    style={[
+                      styles.levelButtonText,
+                      isActive && styles.levelButtonTextActive,
+                    ]}
+                  >
+                    {levelNum}
+                  </Text>
+                ) : (
+                  <Text style={styles.lockIcon}>🔒</Text>
+                )}
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </View>
 
@@ -272,27 +197,19 @@ export default function GameScreen() {
 
       {/* Reset Button */}
       <View style={styles.resetContainer}>
-        <TouchableOpacity 
-          style={styles.resetButton}
-          onPress={resetLevel}
-        >
+        <TouchableOpacity style={styles.resetButton} onPress={resetLevel}>
           <Text style={styles.resetButtonText}>Reset Level</Text>
         </TouchableOpacity>
       </View>
 
-      {/* LEVEL 4: Win Modal with Next Level */}
-      <Modal
-        visible={isLevelComplete}
-        transparent={true}
-        animationType="fade"
-      >
+      {/* Win Modal */}
+      <Modal visible={isLevelComplete} transparent={true} animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.winTitle}>🎉 Level Complete! 🎉</Text>
+            <Text style={styles.winTitle}>Level Complete!</Text>
             <Text style={styles.winMessage}>
               You connected all matching colors!
             </Text>
-            {/* LEVEL 5: Show score in win modal */}
             <View style={styles.winStats}>
               <Text style={styles.winStatText}>Moves: {moves}</Text>
               <Text style={styles.winStatText}>Time: {getTimeElapsed()}</Text>
@@ -300,13 +217,13 @@ export default function GameScreen() {
             <View style={styles.modalButtons}>
               {currentLevel < getTotalLevels() ? (
                 <>
-                  <TouchableOpacity 
+                  <TouchableOpacity
                     style={[styles.modalButton, styles.nextLevelButton]}
                     onPress={goToNextLevel}
                   >
                     <Text style={styles.modalButtonText}>Next Level</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity 
+                  <TouchableOpacity
                     style={[styles.modalButton, styles.playAgainButton]}
                     onPress={resetLevel}
                   >
@@ -316,12 +233,12 @@ export default function GameScreen() {
               ) : (
                 <>
                   <Text style={styles.completedMessage}>
-                    🏆 Congratulations! 🏆
+                    Congratulations!
                   </Text>
                   <Text style={styles.completedSubMessage}>
                     You completed all {getTotalLevels()} levels!
                   </Text>
-                  <TouchableOpacity 
+                  <TouchableOpacity
                     style={[styles.modalButton, styles.playAgainButton]}
                     onPress={() => changeLevel(1)}
                   >
@@ -362,7 +279,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#666',
   },
-  // LEVEL 5: Score Display Styles
   scoreContainer: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -385,7 +301,6 @@ const styles = StyleSheet.create({
     color: '#333',
     fontWeight: '700',
   },
-  // LEVEL 4: Level Selector Styles
   levelSelector: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -408,6 +323,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#4ECDC4',
     borderColor: '#333',
   },
+  levelButtonLocked: {
+    backgroundColor: '#F0F0F0',
+    borderColor: '#DDD',
+  },
   levelButtonText: {
     fontSize: 16,
     fontWeight: '600',
@@ -415,6 +334,9 @@ const styles = StyleSheet.create({
   },
   levelButtonTextActive: {
     color: '#FFFFFF',
+  },
+  lockIcon: {
+    fontSize: 14,
   },
   instructions: {
     padding: 20,
@@ -451,7 +373,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
-  // LEVEL 3: Win Modal Styles
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
@@ -467,9 +388,9 @@ const styles = StyleSheet.create({
     maxWidth: 300,
   },
   winTitle: {
-    fontSize: 28,
+    fontSize: 24,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#4ECDC4',
     marginBottom: 15,
     textAlign: 'center',
   },
@@ -480,7 +401,6 @@ const styles = StyleSheet.create({
     marginBottom: 15,
     lineHeight: 22,
   },
-  // LEVEL 5: Win Stats Styles
   winStats: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -521,7 +441,7 @@ const styles = StyleSheet.create({
   },
   completedMessage: {
     fontSize: 18,
-    color: '#333',
+    color: '#4ECDC4',
     textAlign: 'center',
     marginBottom: 8,
     fontWeight: 'bold',
@@ -533,4 +453,3 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
 });
-
