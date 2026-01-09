@@ -1,9 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import GameBoard from '../components/GameBoard';
 import { getLevel, getTotalLevels } from '../data/levels';
 import { COLORS } from '../constants/colors';
+
+const STORAGE_KEYS = {
+  CURRENT_LEVEL: '@DotsConnector:currentLevel',
+  UNLOCKED_LEVELS: '@DotsConnector:unlockedLevels',
+};
 
 /**
  * GameScreen Component
@@ -19,11 +25,46 @@ export default function GameScreen() {
   const [isLevelComplete, setIsLevelComplete] = useState(false);
   const [moves, setMoves] = useState(0);
   const [startTime, setStartTime] = useState(Date.now());
+  const [isLoading, setIsLoading] = useState(true);
 
   // Track which levels are unlocked (level 1 is always unlocked)
   const [unlockedLevels, setUnlockedLevels] = useState([1]);
 
   const level = getLevel(currentLevel);
+
+  // Load saved state on mount
+  useEffect(() => {
+    (async () => {
+      try {
+        const [savedLevel, savedUnlocked] = await Promise.all([
+          AsyncStorage.getItem(STORAGE_KEYS.CURRENT_LEVEL),
+          AsyncStorage.getItem(STORAGE_KEYS.UNLOCKED_LEVELS),
+        ]);
+        if (savedLevel) {
+          const level = parseInt(savedLevel, 10);
+          if (level >= 1 && level <= getTotalLevels()) setCurrentLevel(level);
+        }
+        if (savedUnlocked) {
+          const unlocked = JSON.parse(savedUnlocked);
+          if (Array.isArray(unlocked)) setUnlockedLevels([...new Set([1, ...unlocked])].sort());
+        }
+      } catch (e) {
+        console.error('Error loading state:', e);
+      } finally {
+        setIsLoading(false);
+      }
+    })();
+  }, []);
+
+  // Save state when it changes
+  useEffect(() => {
+    if (!isLoading) {
+      AsyncStorage.multiSet([
+        [STORAGE_KEYS.CURRENT_LEVEL, currentLevel.toString()],
+        [STORAGE_KEYS.UNLOCKED_LEVELS, JSON.stringify(unlockedLevels)],
+      ]).catch((e) => console.error('Error saving state:', e));
+    }
+  }, [currentLevel, unlockedLevels, isLoading]);
 
   // Callback from GameBoard when a path is completed
   const handlePathUpdate = (pairId, pathCells) => {
@@ -111,6 +152,17 @@ export default function GameScreen() {
     const seconds = elapsed % 60;
     return `${minutes}:${seconds.toString().padStart(2, '0')}`;
   };
+
+  // Show loading state while restoring saved data
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <Text style={styles.loadingText}>Loading...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   if (!level) {
     return (
@@ -453,5 +505,14 @@ const styles = StyleSheet.create({
     color: '#666',
     textAlign: 'center',
     marginBottom: 20,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    fontSize: 18,
+    color: '#666',
   },
 });
