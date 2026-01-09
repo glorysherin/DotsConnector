@@ -1,52 +1,83 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal } from 'react-native';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import GameBoard from '../components/GameBoard';
-import { getLevel, getTotalLevels } from '../data/levels';
+import { generateLevel, calculatePerformanceScore, getDifficultyLabel } from '../ai/LevelGenerator';
 import { COLORS } from '../constants/colors';
 
 const STORAGE_KEYS = {
   CURRENT_LEVEL: '@DotsConnector:currentLevel',
-  UNLOCKED_LEVELS: '@DotsConnector:unlockedLevels',
+  HIGHEST_LEVEL: '@DotsConnector:highestLevel',
+  PERFORMANCE_SCORE: '@DotsConnector:performanceScore',
+  CACHED_LEVELS: '@DotsConnector:cachedLevels',
 };
 
 /**
  * GameScreen Component
  *
  * Features:
- * - Level progression with lock system
- * - Score tracking (moves and time)
- * - Win modal with next level option
+ * - AI-generated infinite levels
+ * - Adaptive difficulty based on performance
+ * - Level progression (no fixed total)
  */
 export default function GameScreen() {
   const [currentLevel, setCurrentLevel] = useState(1);
+  const [highestLevel, setHighestLevel] = useState(1);
   const [paths, setPaths] = useState({});
   const [isLevelComplete, setIsLevelComplete] = useState(false);
   const [moves, setMoves] = useState(0);
   const [startTime, setStartTime] = useState(Date.now());
   const [isLoading, setIsLoading] = useState(true);
+  const [performanceScore, setPerformanceScore] = useState(50); // 0-100
+  const [cachedLevels, setCachedLevels] = useState({}); // Cache generated levels
 
-  // Track which levels are unlocked (level 1 is always unlocked)
-  const [unlockedLevels, setUnlockedLevels] = useState([1]);
+  // Generate or retrieve cached level
+  const level = useMemo(() => {
+    if (cachedLevels[currentLevel]) {
+      return cachedLevels[currentLevel];
+    }
+    // Generate new level
+    const newLevel = generateLevel(currentLevel, performanceScore);
+    return newLevel;
+  }, [currentLevel, cachedLevels, performanceScore]);
 
-  const level = getLevel(currentLevel);
+  // Cache newly generated level
+  useEffect(() => {
+    if (level && !cachedLevels[currentLevel]) {
+      setCachedLevels((prev) => ({
+        ...prev,
+        [currentLevel]: level,
+      }));
+    }
+  }, [level, currentLevel, cachedLevels]);
 
   // Load saved state on mount
   useEffect(() => {
     (async () => {
       try {
-        const [savedLevel, savedUnlocked] = await Promise.all([
+        const [savedLevel, savedHighest, savedPerformance, savedCache] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEYS.CURRENT_LEVEL),
-          AsyncStorage.getItem(STORAGE_KEYS.UNLOCKED_LEVELS),
+          AsyncStorage.getItem(STORAGE_KEYS.HIGHEST_LEVEL),
+          AsyncStorage.getItem(STORAGE_KEYS.PERFORMANCE_SCORE),
+          AsyncStorage.getItem(STORAGE_KEYS.CACHED_LEVELS),
         ]);
+
         if (savedLevel) {
-          const level = parseInt(savedLevel, 10);
-          if (level >= 1 && level <= getTotalLevels()) setCurrentLevel(level);
+          const lvl = parseInt(savedLevel, 10);
+          if (lvl >= 1) setCurrentLevel(lvl);
         }
-        if (savedUnlocked) {
-          const unlocked = JSON.parse(savedUnlocked);
-          if (Array.isArray(unlocked)) setUnlockedLevels([...new Set([1, ...unlocked])].sort());
+        if (savedHighest) {
+          const highest = parseInt(savedHighest, 10);
+          if (highest >= 1) setHighestLevel(highest);
+        }
+        if (savedPerformance) {
+          const perf = parseInt(savedPerformance, 10);
+          if (perf >= 0 && perf <= 100) setPerformanceScore(perf);
+        }
+        if (savedCache) {
+          const cache = JSON.parse(savedCache);
+          if (typeof cache === 'object') setCachedLevels(cache);
         }
       } catch (e) {
         console.error('Error loading state:', e);
@@ -59,66 +90,74 @@ export default function GameScreen() {
   // Save state when it changes
   useEffect(() => {
     if (!isLoading) {
+      // Only cache first 20 levels to avoid storage bloat
+      const cacheToSave = {};
+      Object.keys(cachedLevels)
+        .map(Number)
+        .sort((a, b) => a - b)
+        .slice(0, 20)
+        .forEach((key) => {
+          cacheToSave[key] = cachedLevels[key];
+        });
+
       AsyncStorage.multiSet([
         [STORAGE_KEYS.CURRENT_LEVEL, currentLevel.toString()],
-        [STORAGE_KEYS.UNLOCKED_LEVELS, JSON.stringify(unlockedLevels)],
+        [STORAGE_KEYS.HIGHEST_LEVEL, highestLevel.toString()],
+        [STORAGE_KEYS.PERFORMANCE_SCORE, performanceScore.toString()],
+        [STORAGE_KEYS.CACHED_LEVELS, JSON.stringify(cacheToSave)],
       ]).catch((e) => console.error('Error saving state:', e));
     }
-  }, [currentLevel, unlockedLevels, isLoading]);
+  }, [currentLevel, highestLevel, performanceScore, cachedLevels, isLoading]);
 
   // Callback from GameBoard when a path is completed
-  const handlePathUpdate = (pairId, pathCells) => {
+  const handlePathUpdate = useCallback((pairId, pathCells) => {
     setPaths((prev) => ({
       ...prev,
       [pairId]: pathCells,
     }));
     setMoves((prev) => prev + 1);
-  };
+  }, []);
 
   // Callback from GameBoard when a path needs to be cleared
-  const handlePathClear = (pairId) => {
+  const handlePathClear = useCallback((pairId) => {
     setPaths((prev) => {
       const newPaths = { ...prev };
       delete newPaths[pairId];
       return newPaths;
     });
-  };
+  }, []);
 
-  const resetLevel = () => {
+  const resetLevel = useCallback(() => {
     setPaths({});
     setIsLevelComplete(false);
     setMoves(0);
     setStartTime(Date.now());
-  };
+  }, []);
 
-  const goToNextLevel = () => {
-    const totalLevels = getTotalLevels();
-    if (currentLevel < totalLevels) {
-      setCurrentLevel(currentLevel + 1);
-      setPaths({});
-      setIsLevelComplete(false);
-      setMoves(0);
-      setStartTime(Date.now());
+  const goToNextLevel = useCallback(() => {
+    const nextLevel = currentLevel + 1;
+    setCurrentLevel(nextLevel);
+    if (nextLevel > highestLevel) {
+      setHighestLevel(nextLevel);
     }
-  };
+    setPaths({});
+    setIsLevelComplete(false);
+    setMoves(0);
+    setStartTime(Date.now());
+  }, [currentLevel, highestLevel]);
 
-  // Only allow changing to unlocked levels
-  const changeLevel = (levelNumber) => {
-    const totalLevels = getTotalLevels();
-    if (levelNumber >= 1 && levelNumber <= totalLevels && unlockedLevels.includes(levelNumber)) {
+  // Change to a previously completed level
+  const changeLevel = useCallback((levelNumber) => {
+    if (levelNumber >= 1 && levelNumber <= highestLevel) {
       setCurrentLevel(levelNumber);
       setPaths({});
       setIsLevelComplete(false);
       setMoves(0);
       setStartTime(Date.now());
     }
-  };
+  }, [highestLevel]);
 
-  // Check if a level is unlocked
-  const isLevelUnlocked = (levelNumber) => {
-    return unlockedLevels.includes(levelNumber);
-  };
-
+  // Reset when level changes
   useEffect(() => {
     setPaths({});
     setIsLevelComplete(false);
@@ -126,7 +165,7 @@ export default function GameScreen() {
     setStartTime(Date.now());
   }, [currentLevel]);
 
-  // Check win condition and unlock next level
+  // Check win condition and calculate performance
   useEffect(() => {
     if (!level || Object.keys(paths).length === 0) return;
 
@@ -135,25 +174,36 @@ export default function GameScreen() {
       (pairId) => paths[pairId] && paths[pairId].length > 0
     );
 
-    if (allPairsConnected) {
+    if (allPairsConnected && !isLevelComplete) {
       setIsLevelComplete(true);
 
-      // Unlock the next level
-      const nextLevel = currentLevel + 1;
-      if (nextLevel <= getTotalLevels() && !unlockedLevels.includes(nextLevel)) {
-        setUnlockedLevels((prev) => [...prev, nextLevel]);
+      // Calculate performance and update for adaptive difficulty
+      const timeTaken = Math.floor((Date.now() - startTime) / 1000);
+      const newPerformance = calculatePerformanceScore(
+        timeTaken,
+        moves,
+        uniquePairIds.length,
+        level.gridSize
+      );
+
+      // Smoothly adjust performance score (weighted average)
+      setPerformanceScore((prev) => Math.round(prev * 0.7 + newPerformance * 0.3));
+
+      // Update highest level
+      if (currentLevel >= highestLevel) {
+        setHighestLevel(currentLevel + 1);
       }
     }
-  }, [paths, level, currentLevel, unlockedLevels]);
+  }, [paths, level, currentLevel, highestLevel, isLevelComplete, startTime, moves]);
 
-  const getTimeElapsed = () => {
+  const getTimeElapsed = useCallback(() => {
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
     const minutes = Math.floor(elapsed / 60);
     const seconds = elapsed % 60;
     return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-  };
+  }, [startTime]);
 
-  // Show loading state while restoring saved data
+  // Show loading state
   if (isLoading) {
     return (
       <SafeAreaView style={styles.container}>
@@ -167,9 +217,16 @@ export default function GameScreen() {
   if (!level) {
     return (
       <SafeAreaView style={styles.container}>
-        <Text style={styles.errorText}>Level not found!</Text>
+        <Text style={styles.errorText}>Failed to generate level</Text>
       </SafeAreaView>
     );
+  }
+
+  // Generate level buttons (only show up to highest level, max 10 visible)
+  const visibleLevels = [];
+  const startFrom = Math.max(1, highestLevel - 9);
+  for (let i = startFrom; i <= highestLevel; i++) {
+    visibleLevels.push(i);
   }
 
   return (
@@ -178,7 +235,10 @@ export default function GameScreen() {
       <View style={styles.header}>
         <Text style={styles.title}>Dots Connector</Text>
         <View style={styles.levelInfo}>
-          <Text style={styles.levelText}>Level {currentLevel} of {getTotalLevels()}</Text>
+          <Text style={styles.levelText}>Level {currentLevel}</Text>
+          <Text style={styles.difficultyText}>
+            {getDifficultyLabel(level.difficulty)}
+          </Text>
         </View>
 
         {/* Score Display */}
@@ -193,11 +253,15 @@ export default function GameScreen() {
           </View>
         </View>
 
-        {/* Level Selector with Lock System */}
-        <View style={styles.levelSelector}>
-          {Array.from({ length: getTotalLevels() }, (_, i) => i + 1).map((levelNum) => {
-            const unlocked = isLevelUnlocked(levelNum);
+        {/* Level Selector - Only shows completed levels */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.levelSelector}
+        >
+          {visibleLevels.map((levelNum) => {
             const isActive = currentLevel === levelNum;
+            const isCompleted = levelNum < highestLevel;
 
             return (
               <TouchableOpacity
@@ -205,27 +269,24 @@ export default function GameScreen() {
                 style={[
                   styles.levelButton,
                   isActive && styles.levelButtonActive,
-                  !unlocked && styles.levelButtonLocked,
+                  isCompleted && !isActive && styles.levelButtonCompleted,
                 ]}
-                onPress={() => unlocked && changeLevel(levelNum)}
-                activeOpacity={unlocked ? 0.7 : 1}
+                onPress={() => changeLevel(levelNum)}
+                activeOpacity={0.7}
               >
-                {unlocked ? (
-                  <Text
-                    style={[
-                      styles.levelButtonText,
-                      isActive && styles.levelButtonTextActive,
-                    ]}
-                  >
-                    {levelNum}
-                  </Text>
-                ) : (
-                  <Text style={styles.lockIcon}>🔒</Text>
-                )}
+                <Text
+                  style={[
+                    styles.levelButtonText,
+                    isActive && styles.levelButtonTextActive,
+                    isCompleted && !isActive && styles.levelButtonTextCompleted,
+                  ]}
+                >
+                  {levelNum}
+                </Text>
               </TouchableOpacity>
             );
           })}
-        </View>
+        </ScrollView>
       </View>
 
       {/* Game Board */}
@@ -267,37 +328,18 @@ export default function GameScreen() {
               <Text style={styles.winStatText}>Time: {getTimeElapsed()}</Text>
             </View>
             <View style={styles.modalButtons}>
-              {currentLevel < getTotalLevels() ? (
-                <>
-                  <TouchableOpacity
-                    style={[styles.modalButton, styles.nextLevelButton]}
-                    onPress={goToNextLevel}
-                  >
-                    <Text style={styles.modalButtonText}>Next Level</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.modalButton, styles.playAgainButton]}
-                    onPress={resetLevel}
-                  >
-                    <Text style={styles.modalButtonText}>Play Again</Text>
-                  </TouchableOpacity>
-                </>
-              ) : (
-                <>
-                  <Text style={styles.completedMessage}>
-                    Congratulations!
-                  </Text>
-                  <Text style={styles.completedSubMessage}>
-                    You completed all {getTotalLevels()} levels!
-                  </Text>
-                  <TouchableOpacity
-                    style={[styles.modalButton, styles.playAgainButton]}
-                    onPress={() => changeLevel(1)}
-                  >
-                    <Text style={styles.modalButtonText}>Start Over</Text>
-                  </TouchableOpacity>
-                </>
-              )}
+              <TouchableOpacity
+                style={[styles.modalButton, styles.nextLevelButton]}
+                onPress={goToNextLevel}
+              >
+                <Text style={styles.modalButtonText}>Next Level</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.playAgainButton]}
+                onPress={resetLevel}
+              >
+                <Text style={styles.modalButtonText}>Play Again</Text>
+              </TouchableOpacity>
             </View>
           </View>
         </View>
@@ -327,11 +369,24 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   levelInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
     marginTop: 4,
   },
   levelText: {
-    fontSize: 16,
-    color: '#666',
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#333',
+  },
+  difficultyText: {
+    fontSize: 14,
+    color: '#4ECDC4',
+    fontWeight: '500',
+    backgroundColor: '#E8F8F7',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 12,
   },
   scoreContainer: {
     flexDirection: 'row',
@@ -361,12 +416,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 15,
     gap: 8,
-    flexWrap: 'wrap',
+    paddingHorizontal: 10,
   },
   levelButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: '#E0E0E0',
     justifyContent: 'center',
     alignItems: 'center',
@@ -377,20 +432,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#4ECDC4',
     borderColor: '#333',
   },
-  levelButtonLocked: {
-    backgroundColor: '#F0F0F0',
-    borderColor: '#DDD',
+  levelButtonCompleted: {
+    backgroundColor: '#95E1D3',
   },
   levelButtonText: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '600',
     color: '#666',
   },
   levelButtonTextActive: {
     color: '#FFFFFF',
   },
-  lockIcon: {
-    fontSize: 14,
+  levelButtonTextCompleted: {
+    color: '#FFFFFF',
   },
   instructions: {
     padding: 20,
@@ -492,19 +546,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     textAlign: 'center',
-  },
-  completedMessage: {
-    fontSize: 18,
-    color: '#4ECDC4',
-    textAlign: 'center',
-    marginBottom: 8,
-    fontWeight: 'bold',
-  },
-  completedSubMessage: {
-    fontSize: 14,
-    color: '#666',
-    textAlign: 'center',
-    marginBottom: 20,
   },
   loadingContainer: {
     flex: 1,
