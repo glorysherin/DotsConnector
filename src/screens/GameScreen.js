@@ -2,9 +2,11 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import GameBoard from '../components/GameBoard';
 import { generateLevel, calculatePerformanceScore, getDifficultyLabel } from '../ai/LevelGenerator';
 import { COLORS } from '../constants/colors';
+import SoundManager from '../utils/SoundManager';
 
 const STORAGE_KEYS = {
   CURRENT_LEVEL: '@DotsConnector:currentLevel',
@@ -31,6 +33,14 @@ export default function GameScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [performanceScore, setPerformanceScore] = useState(50); // 0-100
   const [cachedLevels, setCachedLevels] = useState({}); // Cache generated levels
+  const [soundEnabled, setSoundEnabled] = useState(true); // Sound toggle
+
+  // Initialize sound manager
+  useEffect(() => {
+    SoundManager.init().then(() => {
+      setSoundEnabled(SoundManager.getEnabled());
+    });
+  }, []);
 
   // Generate or retrieve cached level
   const level = useMemo(() => {
@@ -146,6 +156,12 @@ export default function GameScreen() {
     setStartTime(Date.now());
   }, [currentLevel, highestLevel]);
 
+  // Toggle haptics on/off
+  const toggleSound = useCallback(async () => {
+    const newState = await SoundManager.toggle();
+    setSoundEnabled(newState);
+  }, []);
+
   // Change to a previously completed level
   const changeLevel = useCallback((levelNumber) => {
     if (levelNumber >= 1 && levelNumber <= highestLevel) {
@@ -176,6 +192,7 @@ export default function GameScreen() {
 
     if (allPairsConnected && !isLevelComplete) {
       setIsLevelComplete(true);
+      SoundManager.playWin(); // Play win sound
 
       // Calculate performance and update for adaptive difficulty
       const timeTaken = Math.floor((Date.now() - startTime) / 1000);
@@ -233,7 +250,16 @@ export default function GameScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.title}>Dots Connector</Text>
+        <View style={styles.headerRow}>
+          <Text style={styles.title}>Dots Connector</Text>
+          <TouchableOpacity style={styles.soundButton} onPress={toggleSound}>
+            <MaterialCommunityIcons
+              name={soundEnabled ? 'vibrate' : 'vibrate-off'}
+              size={24}
+              color="#333"
+            />
+          </TouchableOpacity>
+        </View>
         <View style={styles.levelInfo}>
           <Text style={styles.levelText}>Level {currentLevel}</Text>
           <Text style={styles.difficultyText}>
@@ -362,11 +388,23 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#E0E0E0',
   },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+    position: 'relative',
+  },
   title: {
     fontSize: 28,
     fontWeight: 'bold',
     color: '#333',
     marginBottom: 4,
+  },
+  soundButton: {
+    position: 'absolute',
+    right: 0,
+    padding: 8,
   },
   levelInfo: {
     flexDirection: 'row',

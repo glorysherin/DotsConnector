@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { View, StyleSheet, Dimensions, PanResponder, Animated } from 'react-native';
-import Svg, { Path, Defs, Filter, FeGaussianBlur, G } from 'react-native-svg';
+import Svg, { Path, G } from 'react-native-svg';
 import Dot from './Dot';
+import SoundManager from '../utils/SoundManager';
 
 /**
  * GameBoard Component
@@ -219,6 +220,7 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
         }
 
         setCurrentPath((prev) => [...prev, newCell]);
+        SoundManager.playPop(); // Play pop sound on path extend
 
         const endDot = getDotAtPosition(row, col);
         if (
@@ -229,6 +231,7 @@ export default function GameBoard({ gridSize, dots, paths, onPathUpdate, onPathC
           const completedPath = [...currentPathValue, newCell];
           currentPathRef.current = [];
           activeDotRef.current = null;
+          SoundManager.playSuccess(); // Play success sound on path complete
           if (onPathUpdate) {
             onPathUpdate(activeDotValue.pairId, completedPath);
           }
